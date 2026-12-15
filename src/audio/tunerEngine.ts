@@ -520,7 +520,61 @@ export class TunerEngine {
         typeof AudioWorkletNode !== 'undefined'
       ) {
         try {
-          await ctx.audioWorklet.addModule('/worklets/tuner-processor.js');
+          try {
+            await ctx.audioWorklet.addModule('/worklets/tuner-processor.js');
+          } catch {
+            const inlineWorklet = `
+              class TunerProcessor extends AudioWorkletProcessor {
+                constructor() {
+                  super();
+                  this.capacity = 8192;
+                  this.ring = new Float32Array(this.capacity);
+                  this.writeIndex = 0;
+                  this.totalSamples = 0;
+                  this.samplesSinceHop = 0;
+                  this.windowSize = 4096;
+                  this.hopSize = 512;
+                  this.port.onmessage = (e) => {
+                    const d = e.data;
+                    if (!d || d.type !== 'config') return;
+                    if (d.windowSize === 4096 || d.windowSize === 8192) this.windowSize = d.windowSize;
+                    if (typeof d.hopSize === 'number' && d.hopSize >= 128) this.hopSize = Math.floor(d.hopSize);
+                  };
+                }
+                process(inputs) {
+                  const ch = inputs[0] && inputs[0][0];
+                  if (!ch || ch.length === 0) return true;
+                  for (let i = 0; i < ch.length; i++) {
+                    this.ring[this.writeIndex] = ch[i];
+                    this.writeIndex = (this.writeIndex + 1) % this.capacity;
+                    this.totalSamples++;
+                    this.samplesSinceHop++;
+                    if (this.samplesSinceHop >= this.hopSize) {
+                      this.samplesSinceHop = 0;
+                      if (this.totalSamples >= this.windowSize) {
+                        const out = new Float32Array(this.windowSize);
+                        let start = (this.writeIndex - this.windowSize + this.capacity) % this.capacity;
+                        const first = Math.min(this.windowSize, this.capacity - start);
+                        out.set(this.ring.subarray(start, start + first), 0);
+                        if (first < this.windowSize) out.set(this.ring.subarray(0, this.windowSize - first), first);
+                        this.port.postMessage({ buffer: out }, [out.buffer]);
+                      }
+                    }
+                  }
+                  return true;
+                }
+              }
+              registerProcessor('tuner-processor', TunerProcessor);
+            `;
+            const blobUrl = URL.createObjectURL(
+              new Blob([inlineWorklet], { type: 'application/javascript' })
+            );
+            try {
+              await ctx.audioWorklet.addModule(blobUrl);
+            } finally {
+              URL.revokeObjectURL(blobUrl);
+            }
+          }
           if (!this.running) return;
           const node = new AudioWorkletNode(ctx, 'tuner-processor', {
             numberOfInputs: 1,
