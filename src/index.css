@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-chassis-950: #0a0c0f;
+  --color-chassis-900: #111419;
+  --color-chassis-850: #161a21;
+  --color-chassis-800: #1c2129;
+  --color-chassis-700: #272d38;
+  --color-chassis-600: #363e4c;
+
+  --color-oled-bg: #050709;
+  --color-oled-surface: #0b0e13;
+
+  --color-tune-flat: #f59e0b;
+  --color-tune-sharp: #f43f5e;
+  --color-tune-lock: #10b981;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #0a0c0f;
+    color: #e4e7ec;
+    font-family: var(--font-sans);
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Brushed dark anodized aluminum chassis surface */
+.hardware-chassis {
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 58%),
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.012) 0px,
+      rgba(255, 255, 255, 0.012) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(180deg, #1a1e26 0%, #12151b 55%, #0e1116 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.7),
+    0 24px 60px rgba(0, 0, 0, 0.65),
+    0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* Recessed OLED display glass with machined bevel */
+.oled-bezel {
+  background: linear-gradient(180deg, #07090c 0%, #040608 100%);
+  box-shadow:
+    inset 0 3px 14px rgba(0, 0, 0, 0.92),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.oled-bezel-locked {
+  background: radial-gradient(85% 65% at 50% 42%, rgba(16, 185, 129, 0.09) 0%, #050709 75%);
+  box-shadow:
+    inset 0 3px 14px rgba(0, 0, 0, 0.9),
+    inset 0 0 0 1px rgba(16, 185, 129, 0.38),
+    0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Recessed instrument panel well */
+.panel-well {
+  background: linear-gradient(180deg, #0d1015 0%, #12161d 100%);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.65),
+    0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Tactile metallic push button */
+.hw-btn {
+  background: linear-gradient(180deg, #252b36 0%, #191e26 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 1px 2px rgba(0, 0, 0, 0.55);
+  transition: transform 80ms ease, background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.hw-btn:hover {
+  background: linear-gradient(180deg, #2c3340 0%, #1e242e 100%);
+}
+
+.hw-btn:active {
+  transform: translateY(1px);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
+}
+
+.hw-btn-active {
+  background: linear-gradient(180deg, #1b2f2a 0%, #11211d 100%);
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px rgba(16, 185, 129, 0.45);
+}
+
+/* Footswitch / main power tactile cap */
+.stomp-btn {
+  background: linear-gradient(180deg, #2b323e 0%, #1a1f28 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 12px rgba(0, 0, 0, 0.55),
+    0 1px 2px rgba(0, 0, 0, 0.7);
+  transition: transform 90ms ease, box-shadow 150ms ease, background 150ms ease;
+}
+
+.stomp-btn:active {
+  transform: translateY(1px);
+}
+
+.stomp-btn-live {
+  background: linear-gradient(180deg, #0d9468 0%, #08684a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 4px 16px rgba(16, 185, 129, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+/* Custom studio range slider */
+input[type='range'].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].studio-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #0a0d12;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+input[type='range'].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #d4dae3 0%, #8f98a8 100%);
+  border: 1px solid rgba(0, 0, 0, 0.65);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.6);
+}
+
+input[type='range'].studio-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #0a0d12;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+input[type='range'].studio-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #d4dae3 0%, #8f98a8 100%);
+  border: 1px solid rgba(0, 0, 0, 0.65);
+}
+
+.tabular-nums-strict {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1, 'zero' 1;
+}
+
+/* Subtle horizontal scrollbar for mobile preset strip */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
