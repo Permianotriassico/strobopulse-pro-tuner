@@ -173,9 +173,43 @@ export interface TunerEngineDiagnostics {
   wakeLockActive: boolean;
 }
 
+export type MicrophoneErrorCode =
+  | 'insecure-context'
+  | 'in-app-webview'
+  | 'permission-denied'
+  | 'no-device'
+  | 'device-busy'
+  | 'overconstrained'
+  | 'unsupported'
+  | 'unknown';
+
+export interface MicrophoneErrorDetail {
+  code: MicrophoneErrorCode;
+  title: string;
+  message: string;
+  hint: string;
+}
+
+export interface MobileEnvironmentInfo {
+  isSecureContext: boolean;
+  protocol: string;
+  isIOS: boolean;
+  isAndroid: boolean;
+  isMobile: boolean;
+  isSafari: boolean;
+  isInAppWebView: boolean;
+  inAppName: string | null;
+  isStandalonePwa: boolean;
+  hasMediaDevices: boolean;
+  hasAudioWorklet: boolean;
+  hasWakeLock: boolean;
+}
+
 export interface UseTunerReturn {
   status: TunerStatus;
   error: string | null;
+  errorDetail: MicrophoneErrorDetail | null;
+  mobileEnv: MobileEnvironmentInfo;
   settings: TunerSettings;
   debugTone: DebugToneConfig;
   reading: PitchReading;
