@@ -2,6 +2,8 @@ import type {
   AudioCaptureBackend,
   AudioDeviceOption,
   DebugToneConfig,
+  MicrophoneErrorDetail,
+  MobileEnvironmentInfo,
   PitchDetectionResult,
   PitchReading,
   TunerEngineDiagnostics,
@@ -14,11 +16,18 @@ import {
   INSTRUMENT_PRESETS,
   resolveEffectiveWindowSize,
 } from '../dsp/musicTheory';
+import {
+  buildRawAudioConstraints,
+  classifyMicrophoneError,
+  detectMobileEnvironment,
+} from './mobileSupport';
 
 export interface TunerEngineCallbacks {
   onReading: (reading: PitchReading) => void;
   onDiagnostics: (diagnostics: TunerEngineDiagnostics) => void;
   onError: (message: string) => void;
+  onErrorDetail?: (detail: MicrophoneErrorDetail) => void;
+  onDevicesUnlocked?: () => void;
 }
 
 const TAU = Math.PI * 2;
@@ -79,6 +88,7 @@ export class TunerEngine {
   private running = false;
   private settings: TunerSettings | null = null;
   private debugTone: DebugToneConfig | null = null;
+  private visibilityListenerAttached = false;
 
   private readonly stabilizer = new PitchStabilizer();
   private backend: AudioCaptureBackend = 'idle';
@@ -137,17 +147,58 @@ export class TunerEngine {
 
   private fail(error: unknown): Error {
     const err = error instanceof Error ? error : new Error(String(error));
-    this.callbacks.onError(err.message);
+    const alreadyReported = Boolean(
+      (err as Error & { __tunerErrorDetailReported?: boolean })
+        .__tunerErrorDetailReported,
+    );
+    if (!alreadyReported) {
+      this.callbacks.onError(err.message);
+    }
     return err;
+  }
+
+  private emitErrorDetail(
+    error: unknown,
+    env: MobileEnvironmentInfo = detectMobileEnvironment(),
+  ): Error {
+    const detail = classifyMicrophoneError(error, env);
+    this.callbacks.onErrorDetail?.(detail);
+    this.callbacks.onError(detail.message);
+    const err = new Error(detail.message) as Error & {
+      __tunerErrorDetailReported?: boolean;
+    };
+    err.__tunerErrorDetailReported = true;
+    return err;
+  }
+
+  private getAudioContextCtor(): typeof AudioContext | undefined {
+    return typeof AudioContext !== 'undefined'
+      ? AudioContext
+      : (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+  }
+
+  private primeAudioContextSync(): void {
+    try {
+      if (!this.audioContext || this.audioContext.state === 'closed') {
+        const Ctor = this.getAudioContextCtor();
+        if (!Ctor) return;
+        this.audioContext = new Ctor();
+        this.ownsContext = true;
+      }
+      if (this.audioContext.state === 'suspended') {
+        void this.audioContext.resume().catch(() => {
+          // Resume may require a user gesture; retried on visibilitychange.
+        });
+      }
+    } catch {
+      // Actual failures are surfaced by ensureAudioContext().
+    }
   }
 
   private async ensureAudioContext(): Promise<void> {
     if (!this.audioContext || this.audioContext.state === 'closed') {
-      const Ctor =
-        typeof AudioContext !== 'undefined'
-          ? AudioContext
-          : (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })
-              .webkitAudioContext;
+      const Ctor = this.getAudioContextCtor();
       if (!Ctor) {
         if (this.debugTone?.enabled) {
           this.audioContext = null;
@@ -167,16 +218,55 @@ export class TunerEngine {
     }
   }
 
+  private readonly handleVisibilityChange = (): void => {
+    if (!this.running) return;
+    const ctx = this.audioContext;
+    if (!ctx || ctx.state !== 'suspended') return;
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden'
+    ) {
+      return;
+    }
+    void ctx.resume().catch(() => {
+      // Ignore resume failures on visibility restore.
+    });
+  };
+
+  private addVisibilityListener(): void {
+    if (this.visibilityListenerAttached) return;
+    if (typeof document === 'undefined') return;
+    if (typeof document.addEventListener !== 'function') return;
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.visibilityListenerAttached = true;
+  }
+
+  private removeVisibilityListener(): void {
+    if (!this.visibilityListenerAttached) return;
+    this.visibilityListenerAttached = false;
+    if (typeof document === 'undefined') return;
+    if (typeof document.removeEventListener !== 'function') return;
+    document.removeEventListener(
+      'visibilitychange',
+      this.handleVisibilityChange,
+    );
+  }
+
   async start(
     settings: TunerSettings,
     debugTone: DebugToneConfig,
   ): Promise<void> {
+    // iOS Safari requires the AudioContext to be created/resumed synchronously
+    // within the user gesture before any await.
+    this.primeAudioContextSync();
+
     if (this.running) {
       await this.stop();
     }
     this.settings = settings;
     this.debugTone = debugTone;
     this.running = true;
+    this.addVisibilityListener();
 
     try {
       await this.ensureAudioContext();
@@ -194,6 +284,7 @@ export class TunerEngine {
       }
     } catch (error) {
       this.running = false;
+      this.removeVisibilityListener();
       this.stopLivePipeline();
       this.stopDebugLoop();
       this.stopMonitor();
@@ -445,37 +536,76 @@ export class TunerEngine {
     if (!ctx) {
       throw new Error('Web Audio API is not available in this browser');
     }
+
+    const env = detectMobileEnvironment();
+    if (
+      !env.isSecureContext ||
+      env.protocol === 'file:' ||
+      env.protocol === 'content:' ||
+      !env.hasMediaDevices
+    ) {
+      throw this.emitErrorDetail(
+        new Error('Microphone access is unavailable in this environment'),
+        env,
+      );
+    }
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
       typeof navigator.mediaDevices.getUserMedia !== 'function'
     ) {
-      throw new Error('Microphone access is not available in this browser');
+      throw this.emitErrorDetail(
+        new Error('Microphone access is not available in this browser'),
+        env,
+      );
     }
 
     this.stopLivePipeline();
 
     const settings = this.getSettings();
     const deviceId = settings.selectedDeviceId;
-    const audioConstraints: MediaTrackConstraints = {
-      ...(deviceId !== 'default' ? { deviceId: { exact: deviceId } } : {}),
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
+    const hasExplicitDevice = Boolean(deviceId && deviceId !== 'default');
+
+    const isErrorNamed = (error: unknown, names: string[]): boolean => {
+      if (!error || typeof error !== 'object') return false;
+      const name = (error as { name?: unknown }).name;
+      return typeof name === 'string' && names.includes(name);
     };
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints,
-      });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(
+          buildRawAudioConstraints(deviceId),
+        );
+      } catch (firstError) {
+        if (
+          hasExplicitDevice &&
+          isErrorNamed(firstError, ['OverconstrainedError', 'NotFoundError'])
+        ) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(
+              buildRawAudioConstraints('default'),
+            );
+          } catch (secondError) {
+            if (isErrorNamed(secondError, ['OverconstrainedError'])) {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+                video: false,
+              });
+            } else {
+              throw secondError;
+            }
+          }
+        } else {
+          throw firstError;
+        }
+      }
     } catch (error) {
-      throw new Error(
-        error instanceof Error
-          ? `Microphone error: ${error.message}`
-          : 'Microphone access was denied or unavailable',
-      );
+      throw this.emitErrorDetail(error, env);
     }
+
+    this.callbacks.onDevicesUnlocked?.();
 
     if (!this.running) {
       for (const track of stream.getTracks()) track.stop();
@@ -521,7 +651,9 @@ export class TunerEngine {
       ) {
         try {
           try {
-            await ctx.audioWorklet.addModule('/worklets/tuner-processor.js');
+            await ctx.audioWorklet.addModule(
+              `${import.meta.env.BASE_URL}worklets/tuner-processor.js`,
+            );
           } catch {
             const inlineWorklet = `
               class TunerProcessor extends AudioWorkletProcessor {
@@ -766,6 +898,7 @@ export class TunerEngine {
   }
 
   async stop(): Promise<void> {
+    this.removeVisibilityListener();
     this.stopDebugLoop();
     this.stopMonitor();
     this.stopLivePipeline();

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AudioDeviceOption,
   DebugToneConfig,
+  MicrophoneErrorDetail,
+  MobileEnvironmentInfo,
   PitchReading,
   StringDefinition,
   TunerEngineDiagnostics,
@@ -14,6 +16,7 @@ import {
   DEFAULT_TUNER_SETTINGS,
   EMPTY_PITCH_READING,
 } from '../../shared/types';
+import { detectMobileEnvironment } from '../audio/mobileSupport';
 import { TunerEngine, enumerateAudioInputs } from '../audio/tunerEngine';
 import { ReferenceToneGenerator } from '../audio/referenceTone';
 import { WakeLockManager } from '../audio/wakeLock';
@@ -36,6 +39,12 @@ function timeNow(): number {
 export function useTuner(): UseTunerReturn {
   const [status, setStatus] = useState<TunerStatus>('idle');
   const [error, setError] = useState<string | null>(null);
+  const [errorDetail, setErrorDetail] = useState<MicrophoneErrorDetail | null>(
+    null,
+  );
+  const [mobileEnv] = useState<MobileEnvironmentInfo>(() =>
+    detectMobileEnvironment(),
+  );
   const [settings, setSettings] = useState<TunerSettings>(DEFAULT_TUNER_SETTINGS);
   const [debugTone, setDebugTone] = useState<DebugToneConfig>(DEFAULT_DEBUG_TONE);
   const [reading, setReading] = useState<PitchReading>(EMPTY_PITCH_READING);
@@ -97,6 +106,7 @@ export function useTuner(): UseTunerReturn {
       return;
     }
     setError(null);
+    setErrorDetail(null);
     setStatusSafe('starting');
     try {
       const wakeLock = wakeLockRef.current;
@@ -118,6 +128,7 @@ export function useTuner(): UseTunerReturn {
 
   const stop = useCallback(async (): Promise<void> => {
     const engine = engineRef.current;
+    setErrorDetail(null);
     stopReferenceTone();
     if (engine) {
       await engine.stop();
@@ -166,6 +177,9 @@ export function useTuner(): UseTunerReturn {
       const next: DebugToneConfig = { ...debugToneRef.current, ...patch };
       debugToneRef.current = next;
       setDebugTone(next);
+      if (next.enabled) {
+        setErrorDetail(null);
+      }
 
       const engine = engineRef.current;
       if (engine) {
@@ -239,6 +253,13 @@ export function useTuner(): UseTunerReturn {
       onError: (message: string) => {
         setError(message);
       },
+      onErrorDetail: (detail: MicrophoneErrorDetail) => {
+        setErrorDetail(detail);
+        setError(detail.message);
+      },
+      onDevicesUnlocked: () => {
+        void refreshDevices();
+      },
     });
     engineRef.current = engine;
 
@@ -270,6 +291,8 @@ export function useTuner(): UseTunerReturn {
   return {
     status,
     error,
+    errorDetail,
+    mobileEnv,
     settings,
     debugTone,
     reading,
