@@ -9,6 +9,8 @@ export function App() {
   const {
     status,
     error,
+    errorDetail,
+    mobileEnv,
     settings,
     debugTone,
     reading,
@@ -28,7 +30,7 @@ export function App() {
   const isRunning = status === 'running';
 
   return (
-    <div className="min-h-dvh w-full bg-[#090b0e] text-zinc-100 flex flex-col items-center justify-start sm:justify-center px-2.5 py-3 sm:px-6 sm:py-6">
+    <div className="min-h-dvh w-full bg-[#090b0e] text-zinc-100 flex flex-col items-center justify-start sm:justify-center px-2.5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6">
       <main className="hardware-chassis w-full max-w-[700px] rounded-[24px] sm:rounded-[28px] border border-white/[0.08] p-3.5 sm:p-6 space-y-3.5 sm:space-y-4">
         {/* Hardware Chassis Faceplate Header */}
         <header className="flex items-center justify-between gap-3 px-0.5">
@@ -106,6 +108,8 @@ export function App() {
         <ControlDeck
           status={status}
           error={error}
+          errorDetail={errorDetail}
+          mobileEnv={mobileEnv}
           settings={settings}
           diagnostics={diagnostics}
           devices={devices}
@@ -114,6 +118,7 @@ export function App() {
           onStop={stop}
           onUpdateSettings={updateSettings}
           onRefreshDevices={refreshDevices}
+          onEnableDebugFallback={() => updateDebugTone({ enabled: true })}
         />
 
         {/* Collapsible Built-in Debug Tone Injector */}
@@ -122,10 +127,23 @@ export function App() {
           onUpdateDebugTone={updateDebugTone}
         />
 
-        {/* Subtle Chassis Footer */}
-        <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pt-0.5 font-mono text-[10px] text-zinc-600">
-          <span>HP 25Hz · LP {diagnostics.lowPassHz}Hz · YIN CMNDF + Parabolic</span>
-          <span>PWA 离线就绪 · 低延迟环形缓冲</span>
+        {/* Subtle Chassis Footer + Mobile PWA Install Tip */}
+        <footer className="space-y-1.5 px-1 pt-0.5 font-mono text-[10px] text-zinc-600">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>HP 25Hz · LP {diagnostics.lowPassHz}Hz · YIN CMNDF + Parabolic</span>
+            <span>
+              {mobileEnv.isStandalonePwa
+                ? 'PWA 独立应用模式'
+                : 'PWA 离线就绪 · 低延迟环形缓冲'}
+            </span>
+          </div>
+          {mobileEnv.isMobile && !mobileEnv.isStandalonePwa && (
+            <p className="text-[10px] text-zinc-500 leading-relaxed">
+              {mobileEnv.isIOS
+                ? 'iOS 离线安装：在 Safari 点击底部「分享」→「添加到主屏幕」即可像原生 App 一样全屏离线使用。'
+                : 'Android 离线安装：在 Chrome 点击右上角菜单 →「添加到主屏幕 / 安装应用」即可离线使用。'}
+            </p>
+          )}
         </footer>
       </main>
     </div>

@@ -1,6 +1,8 @@
 import {
+  AlertTriangle,
   Bell,
   BellOff,
+  Cpu,
   Mic,
   MicOff,
   Minus,
@@ -11,6 +13,8 @@ import {
 } from 'lucide-react';
 import type {
   AudioDeviceOption,
+  MicrophoneErrorDetail,
+  MobileEnvironmentInfo,
   TunerEngineDiagnostics,
   TunerSettings,
   TunerStatus,
@@ -20,6 +24,8 @@ import type {
 interface ControlDeckProps {
   status: TunerStatus;
   error: string | null;
+  errorDetail: MicrophoneErrorDetail | null;
+  mobileEnv: MobileEnvironmentInfo;
   settings: TunerSettings;
   diagnostics: TunerEngineDiagnostics;
   devices: AudioDeviceOption[];
@@ -28,6 +34,7 @@ interface ControlDeckProps {
   onStop: () => Promise<void>;
   onUpdateSettings: (patch: Partial<TunerSettings>) => void;
   onRefreshDevices: () => Promise<void>;
+  onEnableDebugFallback: () => void;
 }
 
 const A4_QUICK_PRESETS = [432, 440, 442];
@@ -40,6 +47,8 @@ const WINDOW_OPTIONS: { id: WindowSizeMode; label: string }[] = [
 export function ControlDeck({
   status,
   error,
+  errorDetail,
+  mobileEnv,
   settings,
   diagnostics,
   devices,
@@ -48,6 +57,7 @@ export function ControlDeck({
   onStop,
   onUpdateSettings,
   onRefreshDevices,
+  onEnableDebugFallback,
 }: ControlDeckProps) {
   const isRunning = status === 'running';
   const isStarting = status === 'starting';
@@ -60,8 +70,38 @@ export function ControlDeck({
     }
   };
 
+  const showProactiveEnvNotice =
+    !errorDetail &&
+    !debugEnabled &&
+    (mobileEnv.isInAppWebView ||
+      !mobileEnv.isSecureContext ||
+      mobileEnv.protocol === 'file:' ||
+      mobileEnv.protocol === 'content:');
+
   return (
     <section className="space-y-3" aria-label="调音器核心硬件控制区">
+      {/* Proactive Mobile Environment Notice (WeChat/QQ WebView or local file://) */}
+      {showProactiveEnvNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 space-y-1.5"
+        >
+          <div className="flex items-center gap-2 font-semibold text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              {mobileEnv.isInAppWebView
+                ? `检测到 ${mobileEnv.inAppName ?? '应用内置浏览器'}，麦克风权限可能受限`
+                : '当前为非 HTTPS 环境，手机浏览器会阻止麦克风权限'}
+            </span>
+          </div>
+          <p className="text-[11px] leading-relaxed text-amber-100/85">
+            {mobileEnv.isInAppWebView
+              ? '建议点击右上角菜单，选择「在 Safari / Chrome 浏览器中打开」以正常授权麦克风并支持添加到主屏幕。'
+              : '请通过 HTTPS 网址在 Safari（苹果）或 Chrome（安卓）中打开以启用麦克风；也可以直接点击下方使用内置测试音体验。'}
+          </p>
+        </div>
+      )}
+
       {/* Primary Power Footswitch + Status Badges */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
         <button
@@ -69,7 +109,7 @@ export function ControlDeck({
           type="button"
           disabled={isStarting}
           onClick={handleTogglePower}
-          className={`flex-1 flex items-center justify-center gap-2.5 rounded-xl px-5 py-3.5 text-sm sm:text-base font-semibold tracking-wide border cursor-pointer disabled:opacity-60 ${
+          className={`flex-1 min-h-[48px] flex items-center justify-center gap-2.5 rounded-xl px-5 py-3.5 text-sm sm:text-base font-semibold tracking-wide border cursor-pointer disabled:opacity-60 ${
             isRunning
               ? 'stomp-btn-live border-emerald-400/40 text-white'
               : 'stomp-btn border-white/[0.1] text-zinc-100 hover:border-white/20'
@@ -94,16 +134,16 @@ export function ControlDeck({
         </button>
 
         {/* Quick Hardware Status Pills: Wake Lock & Lock Chime */}
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2">
           <div
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-3 border font-mono text-xs select-none ${
+            className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 border font-mono text-xs select-none ${
               diagnostics.wakeLockActive
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                 : 'panel-well border-white/[0.06] text-zinc-500'
             }`}
             title="调音时自动请求 Screen Wake Lock 防止屏幕熄灭"
           >
-            <Sun className="h-3.5 w-3.5" />
+            <Sun className="h-3.5 w-3.5 shrink-0" />
             <span>{diagnostics.wakeLockActive ? '屏幕常亮' : '常亮待机'}</span>
           </div>
 
@@ -113,7 +153,7 @@ export function ControlDeck({
             onClick={() =>
               onUpdateSettings({ lockChimeEnabled: !settings.lockChimeEnabled })
             }
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-3 border font-mono text-xs cursor-pointer transition-colors ${
+            className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 border font-mono text-xs cursor-pointer transition-colors ${
               settings.lockChimeEnabled
                 ? 'hw-btn-active border-emerald-500/40 text-emerald-200'
                 : 'hw-btn border-white/[0.06] text-zinc-400 hover:text-zinc-200'
@@ -121,22 +161,57 @@ export function ControlDeck({
             title="音准锁定超过 0.6 秒时播放轻柔提示音"
           >
             {settings.lockChimeEnabled ? (
-              <Bell className="h-3.5 w-3.5 text-emerald-400" />
+              <Bell className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
             ) : (
-              <BellOff className="h-3.5 w-3.5" />
+              <BellOff className="h-3.5 w-3.5 shrink-0" />
             )}
             <span>{settings.lockChimeEnabled ? '提示音开' : '提示音静音'}</span>
           </button>
         </div>
       </div>
 
-      {/* Error banner if mic denied / unavailable */}
-      {error && (
+      {/* Structured Error Guidance Banner (Android / iOS / Permission / HTTPS) */}
+      {(errorDetail || error) && (
         <div
+          id="tuner-error-banner"
           role="alert"
-          className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed"
+          className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-3 text-xs text-rose-100 space-y-2"
         >
-          {error}
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <div className="font-semibold text-rose-200">
+                {errorDetail?.title ?? '无法启动音频输入'}
+              </div>
+              <p className="text-rose-100/90 leading-relaxed">
+                {errorDetail?.message ?? error}
+              </p>
+              {errorDetail?.hint && (
+                <p className="text-[11px] text-rose-200/80 leading-relaxed border-t border-rose-400/20 pt-1.5">
+                  解决建议：{errorDetail.hint}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => void onStart()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/20 border border-rose-400/35 px-3 py-1.5 font-mono text-[11px] font-semibold text-rose-100 hover:bg-rose-500/30 cursor-pointer"
+            >
+              <Mic className="h-3.5 w-3.5" />
+              重新授权麦克风
+            </button>
+            <button
+              type="button"
+              onClick={onEnableDebugFallback}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/15 border border-amber-400/35 px-3 py-1.5 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              免麦克风启用测试信号
+            </button>
+          </div>
         </div>
       )}
 
