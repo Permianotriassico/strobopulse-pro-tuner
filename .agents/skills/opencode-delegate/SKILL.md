@@ -13,15 +13,19 @@ Use this skill inside Antigravity **Cloud Remote Conversations** (Linux sandbox)
 > ```
 > Then invoke delegation using the repo-relative path `node scripts/oc-delegate.mjs`.
 
-## 1. Choose the Right Headless Agent & Model
+## 1. Choose the Right Headless Agent, Model & Thinking Depth
 
-| Agent (`--agent`) | When to Use | Model Selection |
+| Agent (`--agent`) | When to Use | Model & Thinking Depth (`#variant`) |
 | :--- | :--- | :--- |
-| `explorer` | Need to trace call chains across >3 files, inspect DB schema, or diagnose a long stack trace (read-only). | Fixed: `opencode-go/deepseek-v4.1-flash` (from `opencode.json`) |
-| `backend-worker` | Implement backend endpoints, business logic, data scripts, API client glue, state stores, or unit tests. | Fixed: `opencode-go/deepseek-v4.1-flash` (from `opencode.json`) |
-| `gate-fixer` | Fix `tsc --noEmit`, ESLint, build, or test failures in an iterative loop until exit code is 0. | Fixed: `opencode-go/deepseek-v4.1-flash` (from `opencode.json`) |
+| `explorer` | Need to trace call chains across >3 files, inspect DB schema, or diagnose a long stack trace (read-only). | `opencode-go/deepseek-v4.1-flash#high` (default `high`) |
+| `backend-worker` | Implement backend endpoints, business logic, data scripts, API client glue, state stores, or unit tests. | `opencode-go/deepseek-v4.1-flash#high` (default `high`; escalate to `--variant max` for complex cross-file refactors, deep architecture/concurrency logic, or stubborn bugs) |
+| `gate-fixer` | Fix `tsc --noEmit`, ESLint, build, or test failures in an iterative loop until exit code is 0. | `opencode-go/deepseek-v4.1-flash#high` (default `high`) |
 
-> **Single Fixed Model**: All delegated tasks default to `opencode-go/deepseek-v4.1-flash` configured in `opencode.json`. Do NOT pass `--tier` (avoids unused-env warnings). If this repository is switched to DeepSeek's official API (`DEEPSEEK_API_KEY`), update `"model"` in `opencode.json` per `docs/CLOUD_SETUP.md`.
+> **Fixed Model & Strict Thinking Depth Policy**:
+> - All delegated tasks are fixed to `opencode-go/deepseek-v4.1-flash` using OpenCode V2 `#variant` syntax (`--model <baseModel>#<variant>`).
+> - Thinking depth (`--variant`) is **strictly limited to `high` (default, 240s timeout) and `max` (480s default timeout when `--timeout` / `OC_TIMEOUT_SEC` are unset)**. **`low` and `none` are strictly forbidden** and rejected immediately by `scripts/oc-delegate.mjs`.
+> - **Escalation rule**: Keep `explorer`, `gate-fixer`, and routine `backend-worker` tasks on the default `high`. Upgrade to `--variant max` only for complex cross-file refactors, deep architecture/concurrency logic, or stubborn bugs.
+> - Do NOT pass `--tier` (avoids unused-env warnings). If this repository is switched to DeepSeek's official API (`DEEPSEEK_API_KEY`), update `"model"` in `opencode.json` per `docs/CLOUD_SETUP.md`.
 
 ## 2. Write a Self-Contained Brief (Mandatory 5 Fields)
 
@@ -42,14 +46,14 @@ Headless OpenCode **cannot see Antigravity's chat history**. Before calling `scr
 
 Always call via `node scripts/oc-delegate.mjs` so raw logs are offloaded to `.opencode-logs/` and only a compact JSON summary returns to Antigravity.
 
-### A. Read-Only Codebase Recon (`explorer`)
+### A. Read-Only Codebase Recon (`explorer`, default `high`)
 ```bash
 node scripts/oc-delegate.mjs \
   --agent explorer \
   --prompt-file .opencode-logs/brief.md
 ```
 
-### B. Backend / API Implementation (`backend-worker`)
+### B. Routine Backend / API Implementation (`backend-worker`, default `high`)
 ```bash
 node scripts/oc-delegate.mjs \
   --agent backend-worker \
@@ -57,7 +61,17 @@ node scripts/oc-delegate.mjs \
   --verify "pnpm typecheck && pnpm test"
 ```
 
-### C. Incremental Fix Loop (Prompt Cache Reuse!)
+### C. Complex Refactor / Deep Architecture / Concurrency / Stubborn Bug (`--variant max`)
+Use `--variant max` when tackling cross-file refactors, deep architecture/concurrency logic, or stubborn bugs. `scripts/oc-delegate.mjs` automatically passes `--model opencode-go/deepseek-v4.1-flash#max` and relaxes the default timeout from `240s` to `480s` (when `--timeout` and `OC_TIMEOUT_SEC` are not set):
+```bash
+node scripts/oc-delegate.mjs \
+  --agent backend-worker \
+  --variant max \
+  --prompt-file .opencode-logs/brief.md \
+  --verify "pnpm typecheck && pnpm test"
+```
+
+### D. Incremental Fix Loop (Prompt Cache Reuse!)
 When verification catches a backend bug, **always pass the `session_id` returned by the previous JSON output** so DeepSeek reuses its warm prefix cache:
 
 ```bash
@@ -68,7 +82,7 @@ node scripts/oc-delegate.mjs \
   --verify "pnpm typecheck && pnpm test"
 ```
 
-### D. Deterministic Build/Test Repair (`gate-fixer`)
+### E. Deterministic Build/Test Repair (`gate-fixer`, default `high`)
 ```bash
 node scripts/oc-delegate.mjs \
   --agent gate-fixer \
@@ -76,7 +90,7 @@ node scripts/oc-delegate.mjs \
   --verify "pnpm typecheck && pnpm lint && pnpm test"
 ```
 
-### E. Parallel Worktree Delegation
+### F. Parallel Worktree Delegation
 When running backend work in a separate `git worktree` (see `docs/WORKTREE_WORKFLOW.md`), pass `--cwd`:
 ```bash
 node scripts/oc-delegate.mjs \

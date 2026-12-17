@@ -20,13 +20,21 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 
 const ALLOWED_AGENTS = new Set(['explorer', 'backend-worker', 'gate-fixer']);
+const ALLOWED_VARIANTS = new Set(['high', 'max']);
+const DEFAULT_VARIANT = 'high';
+const DEFAULT_MODEL = process.env.OC_DEFAULT_MODEL || 'opencode-go/deepseek-v4.1-flash';
 const DEFAULT_SERVER_URL = process.env.OC_SERVER_URL || 'http://127.0.0.1:4096';
 // OpenCode V2 uses --server; set OC_SERVER_FLAG=--attach if you run an older V1 CLI.
 const SERVER_FLAG = process.env.OC_SERVER_FLAG || '--server';
-const DEFAULT_TIMEOUT_SEC = (() => {
-  const n = Number(process.env.OC_TIMEOUT_SEC);
-  return Number.isFinite(n) && n > 0 ? n : 240;
+const DEFAULT_TIMEOUT_HIGH_SEC = 240;
+const DEFAULT_TIMEOUT_MAX_SEC = 480;
+const ENV_TIMEOUT_SEC = (() => {
+  const raw = process.env.OC_TIMEOUT_SEC;
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
 })();
+const DEFAULT_TIMEOUT_SEC = ENV_TIMEOUT_SEC ?? DEFAULT_TIMEOUT_HIGH_SEC;
 const MAX_SUMMARY_CHARS = 1400;
 const MAX_VERIFY_TAIL_LINES = 30;
 
@@ -41,12 +49,13 @@ Options:
   --session <id>          Reuse an existing OpenCode session ID (saves Prompt Cache)
   --continue              Continue the last OpenCode session (-c)
   --tier <fast|reasoning> Select model via OC_MODEL_FAST or OC_MODEL_REASONING env
-  --model <provider/id>   Explicit OpenCode model ID (overrides --tier)
+  --model <provider/id>   Explicit OpenCode model ID (default base: ${DEFAULT_MODEL}; optional #high|#max)
+  --variant <high|max>    Thinking depth variant (default: ${DEFAULT_VARIANT}; only high or max allowed)
   --server <url>          OpenCode serve URL (alias: --attach; default: ${DEFAULT_SERVER_URL}; "none" disables)
                           (passes ${SERVER_FLAG} to opencode; set OC_SERVER_FLAG=--attach for older V1 CLIs)
   --cwd <dir>             Working directory (use for git worktree delegation)
   --verify <cmd>          Post-run verification shell command (e.g. "pnpm typecheck && pnpm test")
-  --timeout <sec>         Hard timeout in seconds (default: ${DEFAULT_TIMEOUT_SEC})
+  --timeout <sec>         Hard timeout in seconds (default: ${DEFAULT_TIMEOUT_HIGH_SEC}s for high, ${DEFAULT_TIMEOUT_MAX_SEC}s for max unless OC_TIMEOUT_SEC is set)
   --dry-run               Print resolved command without invoking OpenCode
   -h, --help              Show help
 `);
@@ -61,10 +70,13 @@ function parseArgs(argv) {
     continueSession: false,
     tier: '',
     model: '',
+    variant: '',
+    variantExplicit: false,
     attach: DEFAULT_SERVER_URL,
     cwd: process.cwd(),
     verify: '',
-    timeoutSec: DEFAULT_TIMEOUT_SEC,
+    timeoutSec: null,
+    timeoutExplicit: false,
     dryRun: false,
   };
 
@@ -102,6 +114,10 @@ function parseArgs(argv) {
       case '-m':
         opts.model = next();
         break;
+      case '--variant':
+        opts.variant = next();
+        opts.variantExplicit = true;
+        break;
       case '--server':
       case '--attach':
         opts.attach = next();
@@ -114,6 +130,7 @@ function parseArgs(argv) {
         break;
       case '--timeout':
         opts.timeoutSec = Number(next());
+        opts.timeoutExplicit = true;
         break;
       case '--dry-run':
         opts.dryRun = true;
@@ -129,14 +146,78 @@ function parseArgs(argv) {
   return opts;
 }
 
-function resolveModel(opts, warnings) {
-  if (opts.model) return opts.model;
-  if (!opts.tier) return '';
-  const envKey = opts.tier === 'fast' ? 'OC_MODEL_FAST' : 'OC_MODEL_REASONING';
-  const value = process.env[envKey];
-  if (value) return value;
-  warnings.push(`${envKey} is not set; --tier ${opts.tier} was ignored and the default model will be used.`);
-  return '';
+function parseModelSpec(rawModel, sourceLabel) {
+  const trimmed = String(rawModel || '').trim();
+  const hashIdx = trimmed.indexOf('#');
+  if (hashIdx === -1) {
+    return { baseModel: trimmed, embeddedVariant: '' };
+  }
+  const baseModel = trimmed.slice(0, hashIdx).trim();
+  const embeddedVariant = trimmed.slice(hashIdx + 1).trim();
+  if (!baseModel) {
+    throw new Error(`Invalid ${sourceLabel} "${rawModel}": missing base model before "#".`);
+  }
+  if (!ALLOWED_VARIANTS.has(embeddedVariant)) {
+    throw new Error(
+      `Invalid variant "${embeddedVariant}" in ${sourceLabel} "${rawModel}". Allowed: ${Array.from(ALLOWED_VARIANTS).join(', ')} (low/none are forbidden).`
+    );
+  }
+  return { baseModel, embeddedVariant };
+}
+
+function resolveModelAndVariant(opts, warnings) {
+  if (opts.variantExplicit && !ALLOWED_VARIANTS.has(opts.variant)) {
+    throw new Error(
+      `Invalid --variant "${opts.variant}". Allowed: ${Array.from(ALLOWED_VARIANTS).join(', ')} (low/none are forbidden).`
+    );
+  }
+
+  let rawModel = DEFAULT_MODEL;
+  let sourceLabel = 'OC_DEFAULT_MODEL';
+  if (opts.model) {
+    rawModel = opts.model;
+    sourceLabel = '--model';
+  } else if (opts.tier) {
+    const envKey = opts.tier === 'fast' ? 'OC_MODEL_FAST' : 'OC_MODEL_REASONING';
+    const value = process.env[envKey];
+    if (value) {
+      rawModel = value;
+      sourceLabel = envKey;
+    } else {
+      warnings.push(`${envKey} is not set; --tier ${opts.tier} was ignored and the default model will be used.`);
+    }
+  }
+
+  const { baseModel, embeddedVariant } = parseModelSpec(rawModel, sourceLabel);
+  if (!baseModel) {
+    throw new Error(`Resolved base model from ${sourceLabel} is empty.`);
+  }
+
+  let variant = DEFAULT_VARIANT;
+  if (opts.variantExplicit) {
+    if (embeddedVariant && embeddedVariant !== opts.variant && sourceLabel === '--model') {
+      warnings.push(`--variant ${opts.variant} overrides #${embeddedVariant} from --model "${opts.model}".`);
+    }
+    variant = opts.variant;
+  } else if (embeddedVariant) {
+    variant = embeddedVariant;
+  }
+
+  return {
+    baseModel,
+    variant,
+    model: `${baseModel}#${variant}`,
+  };
+}
+
+function resolveTimeoutSec(opts, variant) {
+  if (opts.timeoutExplicit) {
+    return opts.timeoutSec;
+  }
+  if (ENV_TIMEOUT_SEC !== null) {
+    return ENV_TIMEOUT_SEC;
+  }
+  return variant === 'max' ? DEFAULT_TIMEOUT_MAX_SEC : DEFAULT_TIMEOUT_HIGH_SEC;
 }
 
 // Quote a single argument for cmd.exe (needed when spawning a Windows .cmd/.bat shim via shell: true).
@@ -470,9 +551,18 @@ async function main() {
   if (opts.tier && opts.tier !== 'fast' && opts.tier !== 'reasoning') {
     failCli(`Invalid --tier "${opts.tier}". Allowed: fast, reasoning`);
   }
-  if (!Number.isFinite(opts.timeoutSec) || opts.timeoutSec <= 0) {
+  if (opts.timeoutExplicit && (!Number.isFinite(opts.timeoutSec) || opts.timeoutSec <= 0)) {
     failCli(`Invalid --timeout "${opts.timeoutSec}". Expected a positive number of seconds.`);
   }
+  const warnings = [];
+  let resolvedModel;
+  let resolvedVariant;
+  try {
+    ({ model: resolvedModel, variant: resolvedVariant } = resolveModelAndVariant(opts, warnings));
+  } catch (err) {
+    failCli(err.message);
+  }
+  const effectiveTimeoutSec = resolveTimeoutSec(opts, resolvedVariant);
   if (!fs.existsSync(opts.cwd) || !fs.statSync(opts.cwd).isDirectory()) {
     failCli(`Working directory not found: ${opts.cwd}`);
   }
@@ -495,8 +585,6 @@ async function main() {
   }
 
   const serverReachable = await checkTcpReachable(opts.attach);
-  const warnings = [];
-  const resolvedModel = resolveModel(opts, warnings);
   const { cmd: ocBin, useShell } = resolveOpenCodeBin();
 
   const ocArgs = ['run', '--format', 'json', '--agent', opts.agent];
@@ -509,9 +597,8 @@ async function main() {
   } else if (opts.continueSession) {
     ocArgs.push('--continue');
   }
-  if (resolvedModel) {
-    ocArgs.push('--model', resolvedModel);
-  }
+  // OpenCode V2 binds thinking depth via <provider>/<model>#<variant> on --model (never pass deprecated --variant).
+  ocArgs.push('--model', resolvedModel);
 
   // On Windows .cmd shims, pipe prompt via stdin to avoid cmd.exe quoting issues;
   // on direct binaries (macOS/Linux/win .exe), pass as positional argument.
@@ -530,8 +617,9 @@ async function main() {
           cwd: opts.cwd,
           attached: serverReachable,
           attach_url: serverReachable ? opts.attach : null,
-          model: resolvedModel || '(opencode default)',
-          timeout_sec: opts.timeoutSec,
+          model: resolvedModel,
+          variant: resolvedVariant,
+          timeout_sec: effectiveTimeoutSec,
           verify: opts.verify || null,
           warnings,
           command_preview: [ocBin, ...(passViaStdin ? ocArgs : ocArgs.slice(0, -1)), '<prompt>'],
@@ -584,7 +672,7 @@ async function main() {
 
   const ocResult = await runCommandWithTimeout(spawnCmd, spawnArgs, {
     cwd: opts.cwd,
-    timeoutMs: opts.timeoutSec * 1000,
+    timeoutMs: effectiveTimeoutSec * 1000,
     env: process.env,
     shell: spawnShell,
     windowsVerbatimArguments: spawnVerbatim,
@@ -597,7 +685,7 @@ async function main() {
   if (opts.verify && !ocResult.timedOut && ocResult.exitCode === 0) {
     const vRun = await runCommandWithTimeout(opts.verify, [], {
       cwd: opts.cwd,
-      timeoutMs: Math.min(opts.timeoutSec * 1000, 180_000),
+      timeoutMs: Math.min(effectiveTimeoutSec * 1000, 180_000),
       env: process.env,
       shell: true,
     });
@@ -617,7 +705,9 @@ async function main() {
     `AGENT: ${opts.agent}`,
     `CWD: ${opts.cwd}`,
     `ATTACHED: ${serverReachable} (${opts.attach})`,
-    `MODEL: ${resolvedModel || '(default)'}`,
+    `MODEL: ${resolvedModel}`,
+    `VARIANT: ${resolvedVariant}`,
+    `TIMEOUT_SEC: ${effectiveTimeoutSec}`,
     `EXIT_CODE: ${ocResult.exitCode} (TIMED_OUT: ${ocResult.timedOut})`,
     `DURATION_MS: ${ocResult.durationMs}`,
     `\n=== PROMPT ===\n${promptText}`,
@@ -644,7 +734,8 @@ async function main() {
     agent: opts.agent,
     session_id: parsed.sessionId,
     attached: serverReachable,
-    model: resolvedModel || '(default)',
+    model: resolvedModel,
+    variant: resolvedVariant,
     duration_ms: ocResult.durationMs,
     changed_files: changedFiles,
     diff_stat: diffStat || '(no tracked changes)',

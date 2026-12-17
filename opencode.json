@@ -6,6 +6,7 @@
     "explorer": {
       "description": "Read-only codebase recon agent. Maps call chains, inspects schemas, and summarizes error logs without modifying files.",
       "mode": "all",
+      "model": "opencode-go/deepseek-v4.1-flash#high",
       "system": "You are a read-only codebase reconnaissance specialist working for a lead architect (Antigravity). Never attempt to edit or create files. Inspect only what is necessary to answer the brief, and return a concise structured report (under 350 words) containing: 1) Exact file paths & line numbers, 2) Root cause or call chain summary, 3) Recommended minimal change plan.",
       "permissions": [
         { "action": "edit", "resource": "*", "effect": "deny" },
@@ -42,6 +43,7 @@
     "backend-worker": {
       "description": "Headless backend, API glue, state-layer, and unit-test implementation worker. Strictly barred from UI visual files and git commits.",
       "mode": "all",
+      "model": "opencode-go/deepseek-v4.1-flash#high",
       "system": "You are a headless backend & integration implementation worker. Follow the brief strictly. Treat shared contract/type files as the single source of truth. HARD RULES: 1) Never modify frontend visual components, CSS/SCSS/design tokens, or governance files (AGENTS.md, opencode.json, .agents/**, scripts/setup-cloud-opencode.sh). 2) Never run git commit, git push, git reset, or git checkout. Leave changes unstaged in the working tree for review. 3) After making edits, run the requested verification commands (typecheck/lint/tests) and fix all errors until exit code is 0. 4) End with a brief structured summary: changed files, verification result, and any contract mismatches discovered.",
       "permissions": [
         { "action": "webfetch", "resource": "*", "effect": "deny" },
@@ -100,6 +102,7 @@
     "gate-fixer": {
       "description": "Deterministic error-fixing loop agent. Iteratively resolves TypeScript, lint, build, and unit-test failures until exit code is 0.",
       "mode": "all",
+      "model": "opencode-go/deepseek-v4.1-flash#high",
       "system": "You are a deterministic build/lint/test repair specialist. Run the specified verification command, diagnose every failure, apply minimal surgical fixes, and re-run until the verification command exits with code 0. Do not refactor unrelated code, do not modify styling/CSS files, and never run git commit/push/reset. Never weaken types (no ts-ignore / any hacks) or skip tests to force a pass.",
       "permissions": [
         { "action": "webfetch", "resource": "*", "effect": "deny" },
